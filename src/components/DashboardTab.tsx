@@ -104,24 +104,21 @@ export default function DashboardTab({
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
   }, [despesasDoMes]);
 
-  const cartaoTerceirosDoMes = useMemo(
-    () => cartaoTerceiros.filter((c) => monthOf(c.data) === monthKey),
-    [cartaoTerceiros, monthKey]
-  );
-
-  // Mostra apenas o valor já pago por cada pessoa — o saldo pendente de
-  // Cartão Terceiros não entra no dashboard, só o que já foi recebido.
+  // Mostra apenas o que cada pessoa pagou neste mês, mesmo que a dívida seja
+  // de um mês anterior. O saldo pendente não entra no dashboard.
   const cartaoTerceirosPorNome = useMemo(() => {
     const map = new Map<string, number>();
-    for (const c of cartaoTerceirosDoMes) {
-      const pago = c.pagamentos.reduce((s, p) => s + p.valor, 0);
+    for (const c of cartaoTerceiros) {
+      const pago = c.pagamentos
+        .filter((p) => monthOf(p.data) === monthKey)
+        .reduce((s, p) => s + p.valor, 0);
       if (pago <= 0) continue;
       map.set(c.nome, (map.get(c.nome) ?? 0) + pago);
     }
     return Array.from(map.entries())
       .map(([name, valor]) => ({ name, valor }))
       .sort((a, b) => b.valor - a.valor);
-  }, [cartaoTerceirosDoMes]);
+  }, [cartaoTerceiros, monthKey]);
 
   return (
     <div className="flex flex-col gap-6">

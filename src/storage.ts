@@ -103,6 +103,19 @@ export function clearCodigoSync(): void {
   localStorage.removeItem(CODIGO_SYNC_KEY);
 }
 
+// Assinatura dos dados na última vez em que aparelho e nuvem estavam iguais.
+// Permite saber qual dos dois lados mudou desde então.
+const ASSINATURA_SYNC_KEY = "controle-financeiro-jose-paulo:sync-assinatura";
+
+export function loadAssinaturaSync(): string | null {
+  return localStorage.getItem(ASSINATURA_SYNC_KEY);
+}
+
+export function saveAssinaturaSync(assinatura: string | null): void {
+  if (assinatura === null) localStorage.removeItem(ASSINATURA_SYNC_KEY);
+  else localStorage.setItem(ASSINATURA_SYNC_KEY, assinatura);
+}
+
 export function newId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return crypto.randomUUID();

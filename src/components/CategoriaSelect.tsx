@@ -59,6 +59,7 @@ export default function CategoriaSelect({
             onChange={(e) => onSubcategoriaChange(e.target.value || undefined)}
             required
           >
+            {!subcategoria && <option value="">Selecione</option>}
             {cat.subcategorias.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.label}

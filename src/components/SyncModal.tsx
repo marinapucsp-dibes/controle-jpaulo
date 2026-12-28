@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FinanceData } from "../types";
 import type { SyncStatus } from "../useFinanceStore";
+import { contarLancamentos } from "../sync";
 import { inputClass } from "./Field";
 
 interface SyncModalProps {
@@ -8,25 +9,23 @@ interface SyncModalProps {
   syncStatus: SyncStatus;
   syncError: string | null;
   onCheck: (codigo: string) => Promise<FinanceData | null>;
-  onConnect: (codigo: string, remoteData: FinanceData | null) => void;
+  conflitoSync: FinanceData | null;
+  totalLocal: number;
+  onConnect: (
+    codigo: string,
+    remoto: FinanceData | null,
+    usarNuvem: boolean
+  ) => void;
+  onRetry: () => void;
   onDisconnect: () => void;
   onClose: () => void;
-}
-
-function contarLancamentos(data: FinanceData | null): number {
-  if (!data) return 0;
-  return (
-    (data.receitas?.length ?? 0) +
-    (data.despesas?.length ?? 0) +
-    (data.pagamentos?.length ?? 0) +
-    (data.cartaoTerceiros?.length ?? 0)
-  );
 }
 
 const STATUS_LABEL: Record<SyncStatus, { label: string; className: string }> = {
   desconectado: { label: "Desconectado", className: "text-slate-500" },
   sincronizando: { label: "Sincronizando...", className: "text-amber-600" },
   sincronizado: { label: "Sincronizado", className: "text-emerald-600" },
+  conflito: { label: "Aguardando sua escolha", className: "text-amber-600" },
   erro: { label: "Erro na sincronização", className: "text-rose-600" },
 };
 
@@ -35,14 +34,19 @@ export default function SyncModal({
   syncStatus,
   syncError,
   onCheck,
+  conflitoSync,
+  totalLocal,
   onConnect,
+  onRetry,
   onDisconnect,
   onClose,
 }: SyncModalProps) {
   const [codigo, setCodigo] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [conflito, setConflito] = useState<FinanceData | null>(null);
+  const [conflitoConexao, setConflitoConexao] = useState<FinanceData | null>(null);
+  const conflito = conflitoSync ?? conflitoConexao;
+  const codigoEmUso = codigoSync ?? codigo.trim();
 
   async function handleConectar(e: React.FormEvent) {
     e.preventDefault();
@@ -55,9 +59,9 @@ export default function SyncModal({
     try {
       const remote = await onCheck(codigo.trim());
       if (remote && contarLancamentos(remote) > 0) {
-        setConflito(remote);
+        setConflitoConexao(remote);
       } else {
-        onConnect(codigo.trim(), null);
+        onConnect(codigo.trim(), remote, false);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao conectar.");
@@ -66,14 +70,9 @@ export default function SyncModal({
     }
   }
 
-  function usarDadosDaNuvem() {
-    if (conflito) onConnect(codigo.trim(), conflito);
-    setConflito(null);
-  }
-
-  function manterDadosDoDispositivo() {
-    onConnect(codigo.trim(), null);
-    setConflito(null);
+  function resolverConflito(usarNuvem: boolean) {
+    if (conflito) onConnect(codigoEmUso, conflito, usarNuvem);
+    setConflitoConexao(null);
   }
 
   const status = STATUS_LABEL[syncStatus];
@@ -91,28 +90,28 @@ export default function SyncModal({
           </button>
         </div>
 
-        {!codigoSync ? (
-          conflito ? (
-            <div className="flex flex-col gap-4">
-              <p className="text-sm text-slate-600">
-                Já existem dados salvos na nuvem com esse código (
-                {contarLancamentos(conflito)} lançamentos). O que você quer
-                fazer?
-              </p>
-              <button
-                onClick={usarDadosDaNuvem}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700"
-              >
-                Usar os dados da nuvem (substitui os deste dispositivo)
-              </button>
-              <button
-                onClick={manterDadosDoDispositivo}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50"
-              >
-                Manter os dados deste dispositivo (substitui os da nuvem)
-              </button>
-            </div>
-          ) : (
+        {conflito ? (
+          <div className="flex flex-col gap-4">
+            <p className="text-sm text-slate-600">
+              Os dados deste dispositivo ({totalLocal} lançamentos) são
+              diferentes dos que estão na nuvem ({contarLancamentos(conflito)}{" "}
+              lançamentos). Quais você quer manter? Os outros serão
+              substituídos.
+            </p>
+            <button
+              onClick={() => resolverConflito(true)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50"
+            >
+              Usar os dados da nuvem (substitui os deste dispositivo)
+            </button>
+            <button
+              onClick={() => resolverConflito(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50"
+            >
+              Manter os dados deste dispositivo (substitui os da nuvem)
+            </button>
+          </div>
+        ) : !codigoSync ? (
             <form onSubmit={handleConectar} className="flex flex-col gap-3">
               <p className="text-sm text-slate-600">
                 Crie ou digite um código de sincronização (mínimo 6
@@ -141,7 +140,6 @@ export default function SyncModal({
                 consegue ver e alterar esses dados financeiros.
               </p>
             </form>
-          )
         ) : (
           <div className="flex flex-col gap-4">
             <div className="rounded-lg bg-slate-50 p-3">
@@ -152,7 +150,18 @@ export default function SyncModal({
               {status.label}
             </p>
             {syncStatus === "erro" && syncError && (
-              <p className="text-sm text-rose-600">{syncError}</p>
+              <>
+                <p className="text-sm text-rose-600">{syncError}</p>
+                <p className="text-xs text-slate-500">
+                  Seus lançamentos continuam salvos neste dispositivo.
+                </p>
+                <button
+                  onClick={onRetry}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+                >
+                  Tentar novamente
+                </button>
+              </>
             )}
             <button
               onClick={onDisconnect}

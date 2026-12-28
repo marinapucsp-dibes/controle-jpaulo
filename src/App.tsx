@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useFinanceStore } from "./useFinanceStore";
+import { contarLancamentos } from "./sync";
 import { currentMonthKey, monthLabel } from "./format";
 import ReceitasTab from "./components/ReceitasTab";
 import DespesasTab from "./components/DespesasTab";
@@ -30,12 +31,22 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "assistente", label: "Assistente" },
 ];
 
+function confirmarRemocao(mensagem: string, remover: () => void) {
+  if (window.confirm(mensagem)) remover();
+}
+
+const MSG_REMOVER = "Remover este lançamento? Não dá para desfazer.";
+const MSG_REMOVER_SERIE =
+  "Remover a série inteira, incluindo os meses anteriores e os próximos? Não dá para desfazer.";
+
 function App() {
   const {
     data,
     codigoSync,
     syncStatus,
     syncError,
+    conflitoSync,
+    retrySync,
     checkCodigoSync,
     connectSync,
     disconnectSync,
@@ -117,12 +128,12 @@ function App() {
             </div>
           </div>
 
-          <nav className="mx-auto flex max-w-6xl gap-1 px-4">
+          <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4">
             {TABS.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`border-b-2 px-4 py-2 text-sm font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-semibold transition ${
                   tab === t.id
                     ? "border-emerald-600 text-emerald-700"
                     : "border-transparent text-slate-500 hover:text-slate-700"
@@ -134,6 +145,21 @@ function App() {
           </nav>
         </header>
 
+        {conflitoSync && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <span>
+              Os dados deste dispositivo e os da nuvem estão diferentes. A
+              sincronização está parada até você escolher qual manter.
+            </span>
+            <button
+              onClick={() => setSyncAberto(true)}
+              className="rounded-lg bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700"
+            >
+              Escolher
+            </button>
+          </div>
+        )}
+
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
           {tab === "receitas" && (
             <ReceitasTab
@@ -141,7 +167,9 @@ function App() {
               monthKey={monthKey}
               onAdd={addReceita}
               onUpdate={updateReceita}
-              onRemove={removeReceita}
+              onRemove={(id) =>
+                confirmarRemocao(MSG_REMOVER, () => removeReceita(id))
+              }
             />
           )}
           {tab === "despesas" && (
@@ -150,8 +178,12 @@ function App() {
               monthKey={monthKey}
               onAdd={addDespesa}
               onUpdate={updateDespesa}
-              onRemove={removeDespesa}
-              onRemoveGroup={removeDespesaGroup}
+              onRemove={(id) =>
+                confirmarRemocao(MSG_REMOVER, () => removeDespesa(id))
+              }
+              onRemoveGroup={(groupId) =>
+                confirmarRemocao(MSG_REMOVER_SERIE, () => removeDespesaGroup(groupId))
+              }
             />
           )}
           {tab === "vale" && (
@@ -161,10 +193,14 @@ function App() {
               monthKey={monthKey}
               onAddRecebimento={addValeRecebimento}
               onUpdateRecebimento={updateValeRecebimento}
-              onRemoveRecebimento={removeValeRecebimento}
+              onRemoveRecebimento={(id) =>
+                confirmarRemocao(MSG_REMOVER, () => removeValeRecebimento(id))
+              }
               onAddUtilizacao={addValeUtilizacao}
               onUpdateUtilizacao={updateValeUtilizacao}
-              onRemoveUtilizacao={removeValeUtilizacao}
+              onRemoveUtilizacao={(id) =>
+                confirmarRemocao(MSG_REMOVER, () => removeValeUtilizacao(id))
+              }
             />
           )}
           {tab === "cartaoTerceiros" && (
@@ -173,9 +209,16 @@ function App() {
               monthKey={monthKey}
               onAdd={addCartaoTerceiro}
               onUpdate={updateCartaoTerceiro}
-              onRemove={removeCartaoTerceiro}
+              onRemove={(id) =>
+                confirmarRemocao(MSG_REMOVER, () => removeCartaoTerceiro(id))
+              }
               onAddPagamento={addCartaoTerceiroPagamento}
-              onRemovePagamento={removeCartaoTerceiroPagamento}
+              onRemovePagamento={(id, pagamentoId) =>
+                confirmarRemocao(
+                  "Remover este pagamento? Não dá para desfazer.",
+                  () => removeCartaoTerceiroPagamento(id, pagamentoId)
+                )
+              }
             />
           )}
           {tab === "pagamentos" && (
@@ -184,8 +227,12 @@ function App() {
               monthKey={monthKey}
               onAdd={addPagamento}
               onUpdate={updatePagamento}
-              onRemove={removePagamento}
-              onRemoveGroup={removePagamentoGroup}
+              onRemove={(id) =>
+                confirmarRemocao(MSG_REMOVER, () => removePagamento(id))
+              }
+              onRemoveGroup={(groupId) =>
+                confirmarRemocao(MSG_REMOVER_SERIE, () => removePagamentoGroup(groupId))
+              }
             />
           )}
           {tab === "dashboard" && (
@@ -207,7 +254,7 @@ function App() {
 
         <footer className="no-print border-t border-slate-200 bg-white px-4 py-3 text-center text-xs text-slate-400">
           Controle Financeiro José Paulo ·{" "}
-          {codigoSync
+          {codigoSync && syncStatus === "sincronizado"
             ? "dados sincronizados na nuvem"
             : "dados salvos neste dispositivo"}
         </footer>
@@ -219,6 +266,8 @@ function App() {
           despesas={data.despesas}
           pagamentos={data.pagamentos}
           cartaoTerceiros={data.cartaoTerceiros}
+          valeRecebimentos={data.valeRecebimentos}
+          valeUtilizacoes={data.valeUtilizacoes}
           onClose={() => setRelatorioAberto(false)}
         />
       )}
@@ -229,7 +278,10 @@ function App() {
           syncStatus={syncStatus}
           syncError={syncError}
           onCheck={checkCodigoSync}
+          conflitoSync={conflitoSync}
+          totalLocal={contarLancamentos(data)}
           onConnect={connectSync}
+          onRetry={retrySync}
           onDisconnect={disconnectSync}
           onClose={() => setSyncAberto(false)}
         />

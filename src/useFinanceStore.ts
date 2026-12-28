@@ -10,14 +10,16 @@ import type {
 } from "./types";
 import {
   clearCodigoSync,
+  loadAssinaturaSync,
   loadCodigoSync,
   loadData,
   newId,
   normalizeFinanceData,
+  saveAssinaturaSync,
   saveCodigoSync,
   saveData,
 } from "./storage";
-import { fetchRemoteData, pushRemoteData } from "./sync";
+import { assinaturaDe, decidirSync, fetchRemoteData, pushRemoteData } from "./sync";
 import { addMonthsISO } from "./format";
 
 export type NovaReceita = Omit<Receita, "id">;
@@ -31,6 +33,7 @@ export type SyncStatus =
   | "desconectado"
   | "sincronizando"
   | "sincronizado"
+  | "conflito"
   | "erro";
 
 export function useFinanceStore() {
@@ -42,81 +45,101 @@ export function useFinanceStore() {
     loadCodigoSync() ? "sincronizando" : "desconectado"
   );
   const [syncError, setSyncError] = useState<string | null>(null);
-  const initializingRef = useRef(!!loadCodigoSync());
+  const [conflitoSync, setConflitoSync] = useState<FinanceData | null>(null);
+  // Muda para forçar uma nova sincronização sem que os dados tenham mudado.
+  const [tentativaSync, setTentativaSync] = useState(0);
+  const dataRef = useRef(data);
+  const filaSyncRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
+    dataRef.current = data;
     saveData(data);
   }, [data]);
 
-  // Puxa os dados da nuvem uma vez, ao carregar o app, se já houver um
-  // código de sincronização salvo neste dispositivo de uma sessão anterior.
+  // Sincroniza ao abrir o app e sempre que os dados mudarem. A nuvem é sempre
+  // lida antes de qualquer envio: se a leitura falhar, nada é gravado nela.
   useEffect(() => {
-    if (!codigoSync) {
-      initializingRef.current = false;
-      return;
-    }
+    if (!codigoSync || conflitoSync) return;
     let cancelled = false;
-    setSyncStatus("sincronizando");
-    fetchRemoteData(codigoSync)
-      .then((remote) => {
+
+    async function sincronizar(codigo: string) {
+      if (cancelled) return;
+      setSyncStatus("sincronizando");
+      try {
+        const bruto = await fetchRemoteData(codigo);
         if (cancelled) return;
-        if (remote) setData(normalizeFinanceData(remote));
+        const remoto = bruto ? normalizeFinanceData(bruto) : null;
+        const local = dataRef.current;
+        const acao = decidirSync(local, remoto, loadAssinaturaSync());
+
+        if (acao === "conflito") {
+          setConflitoSync(remoto);
+          setSyncStatus("conflito");
+          setSyncError(null);
+          return;
+        }
+        if (acao === "enviar") {
+          await pushRemoteData(codigo, local);
+          // Desconectou ou trocou de código durante o envio: a assinatura
+          // guardada já não é deste código. Edições não mudam o código.
+          if (loadCodigoSync() !== codigo) return;
+          saveAssinaturaSync(assinaturaDe(local));
+        } else if (remoto) {
+          saveAssinaturaSync(assinaturaDe(remoto));
+          if (acao === "receber") setData(remoto);
+        }
+        if (cancelled) return;
         setSyncStatus("sincronizado");
         setSyncError(null);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (cancelled) return;
         setSyncStatus("erro");
         setSyncError(err instanceof Error ? err.message : "Erro ao sincronizar.");
-      })
-      .finally(() => {
-        if (!cancelled) initializingRef.current = false;
-      });
+      }
+    }
+
+    // Uma sincronização por vez, para um envio não atropelar o outro.
+    const timer = setTimeout(() => {
+      filaSyncRef.current = filaSyncRef.current.then(() => sincronizar(codigoSync));
+    }, 1200);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Envia para a nuvem sempre que os dados mudarem, enquanto conectado.
-  useEffect(() => {
-    if (!codigoSync || initializingRef.current) return;
-    setSyncStatus("sincronizando");
-    const timer = setTimeout(() => {
-      pushRemoteData(codigoSync, data)
-        .then(() => {
-          setSyncStatus("sincronizado");
-          setSyncError(null);
-        })
-        .catch((err) => {
-          setSyncStatus("erro");
-          setSyncError(
-            err instanceof Error ? err.message : "Erro ao sincronizar."
-          );
-        });
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [data, codigoSync]);
+  }, [data, codigoSync, conflitoSync, tentativaSync]);
 
   const checkCodigoSync = useCallback(
     (codigo: string) => fetchRemoteData(codigo),
     []
   );
 
+  // `remoto` é o que está na nuvem agora; `usarNuvem` diz qual lado fica.
   const connectSync = useCallback(
-    (codigo: string, remoteData: FinanceData | null) => {
+    (codigo: string, remoto: FinanceData | null, usarNuvem: boolean) => {
+      const dados = remoto ? normalizeFinanceData(remoto) : null;
+      // Registrar a nuvem como "já vista" autoriza o envio por cima dela.
+      saveAssinaturaSync(dados ? assinaturaDe(dados) : null);
       saveCodigoSync(codigo);
       setCodigoSyncState(codigo);
+      setConflitoSync(null);
       setSyncStatus("sincronizando");
       setSyncError(null);
-      if (remoteData) setData(normalizeFinanceData(remoteData));
+      if (dados && usarNuvem) setData(dados);
+      setTentativaSync((n) => n + 1);
     },
     []
   );
 
+  const retrySync = useCallback(() => {
+    setSyncStatus("sincronizando");
+    setTentativaSync((n) => n + 1);
+  }, []);
+
   const disconnectSync = useCallback(() => {
     clearCodigoSync();
+    saveAssinaturaSync(null);
     setCodigoSyncState(null);
+    setConflitoSync(null);
     setSyncStatus("desconectado");
     setSyncError(null);
   }, []);
@@ -388,6 +411,8 @@ export function useFinanceStore() {
     codigoSync,
     syncStatus,
     syncError,
+    conflitoSync,
+    retrySync,
     checkCodigoSync,
     connectSync,
     disconnectSync,

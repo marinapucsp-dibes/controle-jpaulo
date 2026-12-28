@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import type { CartaoTerceiro, Despesa, Pagamento, Receita } from "../types";
+import type {
+  CartaoTerceiro,
+  Despesa,
+  Pagamento,
+  Receita,
+  ValeRecebimento,
+  ValeUtilizacao,
+} from "../types";
+import { valorPagoDe } from "../pagamentos";
 import {
   CATEGORIAS,
   METODOS,
   RECEITA_FONTES,
   categoriaLabel,
+  categoriaValeLabel,
   metodoLabel,
+  tipoValeLabel,
 } from "../categories";
 import { dataReferenciaDespesa, formatBRL, formatDateBR } from "../format";
 import { inputClass } from "./Field";
@@ -15,6 +25,8 @@ interface RelatorioModalProps {
   despesas: Despesa[];
   pagamentos: Pagamento[];
   cartaoTerceiros: CartaoTerceiro[];
+  valeRecebimentos: ValeRecebimento[];
+  valeUtilizacoes: ValeUtilizacao[];
   onClose: () => void;
 }
 
@@ -23,12 +35,15 @@ export default function RelatorioModal({
   despesas,
   pagamentos,
   cartaoTerceiros,
+  valeRecebimentos,
+  valeUtilizacoes,
   onClose,
 }: RelatorioModalProps) {
   const [incluirReceitas, setIncluirReceitas] = useState(true);
   const [incluirDespesas, setIncluirDespesas] = useState(true);
   const [incluirPagamentos, setIncluirPagamentos] = useState(false);
   const [incluirCartaoTerceiros, setIncluirCartaoTerceiros] = useState(false);
+  const [incluirVales, setIncluirVales] = useState(false);
   const [dataInicio, setDataInicio] = useState("");
   const [dataFim, setDataFim] = useState("");
   const [metodoFiltro, setMetodoFiltro] = useState<string>("todos");
@@ -84,6 +99,33 @@ export default function RelatorioModal({
       .sort((a, b) => (a.data < b.data ? -1 : 1));
   }, [cartaoTerceiros, incluirCartaoTerceiros, dataInicio, dataFim]);
 
+  const valesFiltrados = useMemo(() => {
+    if (!incluirVales) return [];
+    return [
+      ...valeRecebimentos.map((v) => ({
+        ...v,
+        descricao: "Recebimento",
+        recebido: true,
+      })),
+      ...valeUtilizacoes.map((v) => ({
+        ...v,
+        descricao: `${v.local} (${categoriaValeLabel(v.categoria)})`,
+        recebido: false,
+      })),
+    ]
+      .filter(
+        (v) =>
+          (!dataInicio || v.data >= dataInicio) && (!dataFim || v.data <= dataFim)
+      )
+      .sort((a, b) => a.data.localeCompare(b.data));
+  }, [valeRecebimentos, valeUtilizacoes, incluirVales, dataInicio, dataFim]);
+  const valeRecebido = valesFiltrados
+    .filter((v) => v.recebido)
+    .reduce((s, v) => s + v.valor, 0);
+  const valeUtilizado = valesFiltrados
+    .filter((v) => !v.recebido)
+    .reduce((s, v) => s + v.valor, 0);
+
   const totalReceitas = receitasFiltradas.reduce((s, r) => s + r.valor, 0);
   const totalDespesas = despesasFiltradas.reduce((s, d) => s + d.valor, 0);
   const totalPagamentos = pagamentosFiltrados.reduce((s, p) => s + p.valorTotal, 0);
@@ -96,7 +138,8 @@ export default function RelatorioModal({
     receitasFiltradas.length === 0 &&
     despesasFiltradas.length === 0 &&
     pagamentosFiltrados.length === 0 &&
-    cartaoTerceirosFiltrados.length === 0;
+    cartaoTerceirosFiltrados.length === 0 &&
+    valesFiltrados.length === 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 print:static print:bg-white print:p-0">
@@ -131,6 +174,7 @@ export default function RelatorioModal({
                 checked: incluirCartaoTerceiros,
                 onChange: setIncluirCartaoTerceiros,
               },
+              { label: "Vales", checked: incluirVales, onChange: setIncluirVales },
             ].map((opt) => (
               <label key={opt.label} className="flex items-center gap-2 text-sm text-slate-700">
                 <input
@@ -218,6 +262,14 @@ export default function RelatorioModal({
               <p className="text-xs text-slate-500">Total Cartão Terceiros</p>
               <p className="font-semibold text-slate-800">
                 {formatBRL(totalCartaoTerceiros)}
+              </p>
+            </div>
+          )}
+          {incluirVales && (
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-xs text-slate-500">Vales: recebido / utilizado</p>
+              <p className="font-semibold text-slate-800">
+                {formatBRL(valeRecebido)} / {formatBRL(valeUtilizado)}
               </p>
             </div>
           )}
@@ -314,7 +366,7 @@ export default function RelatorioModal({
                       {formatBRL(p.valorTotal)}
                     </td>
                     <td className="py-1.5 text-right font-medium">
-                      {p.valorPago !== undefined ? formatBRL(p.valorPago) : "—"}
+                      {valorPagoDe(p) > 0 ? formatBRL(valorPagoDe(p)) : "—"}
                     </td>
                   </tr>
                 ))}
@@ -363,6 +415,38 @@ export default function RelatorioModal({
                     </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {valesFiltrados.length > 0 && (
+          <div className="mb-6">
+            <h3 className="mb-2 text-sm font-semibold text-slate-700">Vales</h3>
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-400">
+                  <th className="py-2">Vale</th>
+                  <th className="py-2">Descrição</th>
+                  <th className="py-2">Data</th>
+                  <th className="py-2 text-right">Recebido</th>
+                  <th className="py-2 text-right">Utilizado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {valesFiltrados.map((v) => (
+                  <tr key={v.id} className="border-b border-slate-100">
+                    <td className="py-1.5">{tipoValeLabel(v.tipo)}</td>
+                    <td className="py-1.5">{v.descricao}</td>
+                    <td className="py-1.5">{formatDateBR(v.data)}</td>
+                    <td className="py-1.5 text-right font-medium">
+                      {v.recebido ? formatBRL(v.valor) : "—"}
+                    </td>
+                    <td className="py-1.5 text-right font-medium">
+                      {v.recebido ? "—" : formatBRL(v.valor)}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

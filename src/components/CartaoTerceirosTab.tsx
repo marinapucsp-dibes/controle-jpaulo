@@ -60,6 +60,25 @@ export default function CartaoTerceirosTab({
     [cartaoTerceiros, monthKey]
   );
 
+  // Dívidas de meses anteriores que ainda estão em aberto, ou que receberam
+  // pagamento no mês exibido.
+  const anteriores = useMemo(
+    () =>
+      cartaoTerceiros
+        .filter(
+          (c) =>
+            monthOf(c.data) < monthKey &&
+            (c.valorTotal - valorPagoDe(c) > 0.004 ||
+              c.pagamentos.some((p) => monthOf(p.data) === monthKey))
+        )
+        .sort((a, b) => (a.data < b.data ? 1 : -1)),
+    [cartaoTerceiros, monthKey]
+  );
+  const pendenteAnterior = anteriores.reduce(
+    (s, c) => s + Math.max(0, c.valorTotal - valorPagoDe(c)),
+    0
+  );
+
   const totalGeral = doMes.reduce((s, c) => s + c.valorTotal, 0);
   const totalPago = doMes.reduce((s, c) => s + valorPagoDe(c), 0);
   const totalPendente = totalGeral - totalPago;
@@ -118,6 +137,130 @@ export default function CartaoTerceirosTab({
 
   const sorted = [...doMes].sort((a, b) => (a.data < b.data ? 1 : -1));
 
+  function renderLancamento(c: CartaoTerceiro) {
+    const pago = valorPagoDe(c);
+    const restante = c.valorTotal - pago;
+    const status = statusDe(c);
+    return (
+      <li key={c.id} className="flex flex-col gap-3 px-4 py-3 text-sm">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col">
+            <span className="font-medium text-slate-700">
+              {c.nome}
+              <span
+                className={`ml-2 rounded-full px-2 py-0.5 text-xs font-medium ${status.className}`}
+              >
+                {status.label}
+              </span>
+            </span>
+            <span className="text-xs text-slate-400">
+              {metodoLabel(c.cartao)} · {formatDateBR(c.data)}
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="flex flex-col items-end">
+              <span className="font-semibold text-slate-800">
+                {formatBRL(c.valorTotal)}
+              </span>
+              {pago > 0 && (
+                <span className="text-xs text-emerald-600">
+                  pago {formatBRL(pago)}
+                  {restante > 0.004 && ` · falta ${formatBRL(restante)}`}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col items-end gap-1 no-print">
+              {restante > 0.004 && (
+                <button
+                  onClick={() => abrirPagar(c)}
+                  className="rounded-md px-2 py-1 text-xs font-medium text-emerald-600 transition hover:bg-emerald-50"
+                >
+                  Pagar
+                </button>
+              )}
+              <button
+                onClick={() => handleEditar(c)}
+                className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-50"
+              >
+                Editar
+              </button>
+              <button
+                onClick={() => onRemove(c.id)}
+                className="rounded-md px-2 py-1 text-xs font-medium text-red-500 transition hover:bg-red-50"
+              >
+                Remover
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {payingId === c.id && (
+          <form
+            onSubmit={(e) => handlePagar(e, c.id)}
+            className="flex flex-wrap items-end gap-3 rounded-lg bg-slate-50 p-3 no-print"
+          >
+            <Field label="Valor pago">
+              <CurrencyInput
+                value={payValor}
+                onChange={setPayValor}
+                required
+              />
+            </Field>
+            <Field label="Data do pagamento">
+              <input
+                type="date"
+                className={inputClass}
+                value={payData}
+                onChange={(e) => setPayData(e.target.value)}
+                required
+              />
+            </Field>
+            <p className="text-xs text-slate-400">
+              Falta {formatBRL(c.valorTotal - pago)} no total.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="h-fit rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+              >
+                Confirmar pagamento
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayingId(null)}
+                className="h-fit rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-white"
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        )}
+
+        {c.pagamentos.length > 0 && (
+          <ul className="flex flex-col gap-1 border-l-2 border-emerald-100 pl-3">
+            {c.pagamentos.map((p) => (
+              <li
+                key={p.id}
+                className="flex items-center justify-between text-xs text-slate-500"
+              >
+                <span>Pagamento em {formatDateBR(p.data)}</span>
+                <span className="flex items-center gap-2">
+                  {formatBRL(p.valor)}
+                  <button
+                    onClick={() => onRemovePagamento(c.id, p.id)}
+                    className="text-red-400 no-print hover:text-red-600"
+                  >
+                    remover
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </li>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -139,7 +282,7 @@ export default function CartaoTerceirosTab({
         </div>
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
           <p className="text-xs font-medium uppercase tracking-wide text-amber-600">
-            Pendente
+            Pendente do mês
           </p>
           <p className="mt-1 text-lg font-semibold text-amber-800">
             {formatBRL(totalPendente)}
@@ -240,6 +383,22 @@ export default function CartaoTerceirosTab({
         </div>
       )}
 
+      {anteriores.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-white shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <h3 className="text-sm font-semibold text-slate-700">
+              De meses anteriores
+            </h3>
+            <span className="text-sm font-semibold text-amber-700">
+              falta {formatBRL(pendenteAnterior)}
+            </span>
+          </div>
+          <ul className="divide-y divide-slate-100">
+            {anteriores.map(renderLancamento)}
+          </ul>
+        </div>
+      )}
+
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-100 px-4 py-3">
           <h3 className="text-sm font-semibold text-slate-700">
@@ -252,129 +411,7 @@ export default function CartaoTerceirosTab({
           </p>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {sorted.map((c) => {
-              const pago = valorPagoDe(c);
-              const restante = c.valorTotal - pago;
-              const status = statusDe(c);
-              return (
-                <li key={c.id} className="flex flex-col gap-3 px-4 py-3 text-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex flex-col">
-                      <span className="font-medium text-slate-700">
-                        {c.nome}
-                        <span
-                          className={`ml-2 rounded-full px-2 py-0.5 text-xs font-medium ${status.className}`}
-                        >
-                          {status.label}
-                        </span>
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        {metodoLabel(c.cartao)} · {formatDateBR(c.data)}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <div className="flex flex-col items-end">
-                        <span className="font-semibold text-slate-800">
-                          {formatBRL(c.valorTotal)}
-                        </span>
-                        {pago > 0 && (
-                          <span className="text-xs text-emerald-600">
-                            pago {formatBRL(pago)}
-                            {restante > 0.004 && ` · falta ${formatBRL(restante)}`}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-col items-end gap-1 no-print">
-                        {restante > 0.004 && (
-                          <button
-                            onClick={() => abrirPagar(c)}
-                            className="rounded-md px-2 py-1 text-xs font-medium text-emerald-600 transition hover:bg-emerald-50"
-                          >
-                            Pagar
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleEditar(c)}
-                          className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-50"
-                        >
-                          Editar
-                        </button>
-                        <button
-                          onClick={() => onRemove(c.id)}
-                          className="rounded-md px-2 py-1 text-xs font-medium text-red-500 transition hover:bg-red-50"
-                        >
-                          Remover
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {payingId === c.id && (
-                    <form
-                      onSubmit={(e) => handlePagar(e, c.id)}
-                      className="flex flex-wrap items-end gap-3 rounded-lg bg-slate-50 p-3 no-print"
-                    >
-                      <Field label="Valor pago">
-                        <CurrencyInput
-                          value={payValor}
-                          onChange={setPayValor}
-                          required
-                        />
-                      </Field>
-                      <Field label="Data do pagamento">
-                        <input
-                          type="date"
-                          className={inputClass}
-                          value={payData}
-                          onChange={(e) => setPayData(e.target.value)}
-                          required
-                        />
-                      </Field>
-                      <p className="text-xs text-slate-400">
-                        Falta {formatBRL(c.valorTotal - pago)} no total.
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          type="submit"
-                          className="h-fit rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
-                        >
-                          Confirmar pagamento
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPayingId(null)}
-                          className="h-fit rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-white"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  {c.pagamentos.length > 0 && (
-                    <ul className="flex flex-col gap-1 border-l-2 border-emerald-100 pl-3">
-                      {c.pagamentos.map((p) => (
-                        <li
-                          key={p.id}
-                          className="flex items-center justify-between text-xs text-slate-500"
-                        >
-                          <span>Pagamento em {formatDateBR(p.data)}</span>
-                          <span className="flex items-center gap-2">
-                            {formatBRL(p.valor)}
-                            <button
-                              onClick={() => onRemovePagamento(c.id, p.id)}
-                              className="text-red-400 no-print hover:text-red-600"
-                            >
-                              remover
-                            </button>
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
+            {sorted.map(renderLancamento)}
           </ul>
         )}
       </div>

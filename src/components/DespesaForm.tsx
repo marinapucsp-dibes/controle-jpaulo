@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Despesa, MetodoPagamento, Periodicidade } from "../types";
+import { CATEGORIAS } from "../categories";
 import CategoriaSelect from "./CategoriaSelect";
 import Field, { inputClass } from "./Field";
 import CurrencyInput from "./CurrencyInput";
@@ -20,6 +21,12 @@ interface DespesaFormProps {
   ) => void;
   onCancelEdit: () => void;
 }
+
+const CATEGORIA_INICIAL: CategoriaId = "transporte";
+// A tela já mostra a primeira subcategoria selecionada; o valor gravado
+// precisa ser o mesmo.
+const SUBCATEGORIA_INICIAL = CATEGORIAS.find((c) => c.id === CATEGORIA_INICIAL)
+  ?.subcategorias?.[0]?.id;
 
 const isCartao = (m: MetodoPagamento) =>
   m === "cartao_casas_bahia" || m === "cartao_caixa";
@@ -47,9 +54,9 @@ export default function DespesaForm({
   onUpdate,
   onCancelEdit,
 }: DespesaFormProps) {
-  const [categoria, setCategoria] = useState<CategoriaId>("transporte");
+  const [categoria, setCategoria] = useState<CategoriaId>(CATEGORIA_INICIAL);
   const [subcategoria, setSubcategoria] = useState<string | undefined>(
-    undefined
+    SUBCATEGORIA_INICIAL
   );
   const [nome, setNome] = useState("");
   const [valor, setValor] = useState(0);
@@ -76,8 +83,8 @@ export default function DespesaForm({
       setDataGasto(editingDespesa.dataGasto);
       setDataVencimento(editingDespesa.dataVencimento ?? todayISO());
     } else {
-      setCategoria("transporte");
-      setSubcategoria(undefined);
+      setCategoria(CATEGORIA_INICIAL);
+      setSubcategoria(SUBCATEGORIA_INICIAL);
       setNome("");
       setValor(0);
       setPeriodicidade("unica");
@@ -164,7 +171,13 @@ export default function DespesaForm({
         />
       </Field>
 
-      <Field label="Valor">
+      <Field
+        label={
+          !editingDespesa && periodicidade === "parcelado"
+            ? "Valor de cada parcela"
+            : "Valor"
+        }
+      >
         <CurrencyInput value={valor} onChange={setValor} required />
       </Field>
 
